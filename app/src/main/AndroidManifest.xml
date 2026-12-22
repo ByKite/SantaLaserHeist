@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="com.picovr.permission.SPATIAL_DATA" />
+    <uses-permission android:name="com.picovr.permission.HAND_TRACKING" />
+
+    <application
+        android:name=".platform.SpatialApplication"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@drawable/ic_spatial_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_spatial_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SpatialApp"
+        tools:targetApi="35">
+
+        <activity
+            android:name=".platform.LaunchActivity"
+            android:exported="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboardHidden|navigation|keyboard"
+            android:theme="@style/Theme.SpatialApp">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <meta-data
+                android:name="pico.spatial.stage.id"
+                android:value="DefaultStage" />
+
+            <!-- StageStyle.Mixed (1): full-color passthrough MR + spatial virtual world -->
+            <meta-data
+                android:name="pico.spatial.stage.style"
+                android:value="1" />
+        </activity>
+    </application>
+</manifest>
