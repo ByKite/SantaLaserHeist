@@ -133,10 +133,20 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
         }
     }
 
-    DisposableEffect(lifecycleOwner, refreshPerms) {
+    DisposableEffect(lifecycleOwner, refreshPerms, nav, scope) {
         LaunchActivity.onPermissionsChangedListener = refreshPerms
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshPerms()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPerms()
+                // If the user left Full Immersion via system Home without tapping "退出",
+                // clean up any lingering background Stage so the icon never gets stuck on a zombie task.
+                if (!openingStage && HeistSessionBridge.config.value.inStage) {
+                    scope.launch {
+                        runCatching { nav.closeStage() }
+                        HeistSessionBridge.setInStage(false)
+                    }
+                }
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -152,11 +162,6 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
     val bounds = Modifier.windowConstraints(780.dp, 480.dp)
 
     PicoTheme {
-        if (config.inStage) {
-            Box(bounds)
-            return@PicoTheme
-        }
-
         Box(
             modifier = bounds
                 .clip(shape)

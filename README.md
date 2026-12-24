@@ -2,7 +2,7 @@
 
 > **一句话定位**：面向 PICO Space Pro 全彩透视用户，把真实卧室、宿舍或客厅变成圣诞老人的立体激光金库——下腰、侧身、钻洞穿过贴墙光阵，亲手破解三环黄铜金库偷走礼盒，再在全屋红警扫射下捧着礼盒冲回起点（参赛作品：PICO × TRAE「圣诞空间奇境」空间作品征集赛）。
 
-- **应用包名 / 版本**：`com.bykite.laserheist` · `V1.0.2`（`minSdk 35` / `DefaultWindowContainer` 透视大厅 + `StageStyle.Full` 360° 圣诞金库）
+- **应用包名 / 版本**：`com.bykite.laserheist` · `V1.0.3`（`minSdk 35` / `DefaultWindowContainer` 透视大厅 + `StageStyle.Full` 360° 圣诞金库）
 - **开发框架**：PICO Spatial SDK `6.3.4` · Kotlin `2.0.0` · Jetpack Compose Spatial UI
 - **目标赛道**：PICO × TRAE「圣诞空间奇境」空间作品征集赛
 
@@ -39,7 +39,7 @@
 | 定制 3D 空间拟音 | **8 条 48 kHz 16-bit WAV**（1 环境音 + 7 空间发射器，单线程串行 IO + 冷却节流） | `app/src/main/assets/audio/`、`HeistAudioController.kt` |
 | 模拟器端到端与持久化 | `Pico_Emulator_6_3` 冷启 `2.02s–2.42s`（`glbs=5/5`），强停冷重启后关卡战绩与房间档位完整恢复 | `HeistRecordStore.kt` + 上方 3 张模拟器实录图 |
 
-> 真机实测说明：`V1.0.2` 已在 PICO Space Pro（`PB3110MGL8200571B`）实机验证「透视大厅选关 → 点开始切入全沉浸金库 → 90/90 FPS 稳态运行 → 退出回透视大厅」完整闭环，首帧锚定世界坐标后转头与走动零漂移。
+> 真机实测说明：`V1.0.2–V1.0.3` 已在 PICO Space Pro（`PB3110MGL8200571B`）实机验证「透视大厅选关 → 点开始切入全沉浸金库 → 90/90 FPS 稳态运行 → 退出或系统 Home 重进自动清理残留并回到透视大厅」完整闭环，首帧锚定世界坐标后转头与走动零漂移；`V1.0.3` 同步换新潜行圣诞大盗 3D 应用图标。
 
 ---
 
