@@ -15,6 +15,7 @@ data class HeistLobbyConfig(
     val muted: Boolean = false,
     val records: Map<Int, MissionRecord> = emptyMap(),
     val inStage: Boolean = false,
+    val stageForeground: Boolean = false,
 ) {
     val totalZeroTouchMissions: Int get() = records.values.count { it.zeroTouchCleared }
 }
@@ -43,6 +44,7 @@ object HeistSessionBridge {
                 muted = s.loadMuted(),
                 records = s.loadRecords(),
                 inStage = false,
+                stageForeground = false,
             )
             initialized = true
         }
@@ -70,7 +72,14 @@ object HeistSessionBridge {
     fun toggleMuted() = setMuted(!_config.value.muted)
 
     fun setInStage(active: Boolean) {
-        _config.value = _config.value.copy(inStage = active)
+        _config.value = _config.value.copy(
+            inStage = active,
+            stageForeground = if (active) _config.value.stageForeground else false,
+        )
+    }
+
+    fun setStageForeground(foreground: Boolean) {
+        _config.value = _config.value.copy(stageForeground = foreground)
     }
 
     fun syncFromStage(missionId: Int, records: Map<Int, MissionRecord>) {

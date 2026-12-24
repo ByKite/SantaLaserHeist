@@ -139,8 +139,10 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshPerms()
                 // If the user left Full Immersion via system Home without tapping "退出",
-                // clean up any lingering background Stage so the icon never gets stuck on a zombie task.
-                if (!openingStage && HeistSessionBridge.config.value.inStage) {
+                // Stage received ON_STOP (stageForeground=false) while remaining paused in background;
+                // clean up that lingering Stage so the icon never gets stuck on a zombie task.
+                val cfg = HeistSessionBridge.config.value
+                if (!openingStage && cfg.inStage && !cfg.stageForeground) {
                     scope.launch {
                         runCatching { nav.closeStage() }
                         HeistSessionBridge.setInStage(false)
@@ -162,6 +164,13 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
     val bounds = Modifier.windowConstraints(780.dp, 480.dp)
 
     PicoTheme {
+        if (config.stageForeground) {
+            // Keep the 2D Lobby invisible ONLY while the 360° Full-Immersion Stage is foregrounded.
+            // Leaving Stage via system Home triggers ON_STOP -> stageForeground=false, so Lobby
+            // always comes back visibly instead of getting stuck on a blank transparent box.
+            Box(modifier = bounds)
+            return@PicoTheme
+        }
         Box(
             modifier = bounds
                 .clip(shape)
@@ -439,8 +448,10 @@ fun LaserHeistImmersionStage() {
     DisposableEffect(engine, exitToLobby) {
         engine.onRequestExitToLobby = exitToLobby
         HeistSessionBridge.setInStage(true)
+        HeistSessionBridge.setStageForeground(true)
         onDispose {
             engine.onRequestExitToLobby = null
+            HeistSessionBridge.setStageForeground(false)
             HeistSessionBridge.setInStage(false)
         }
     }
@@ -463,8 +474,13 @@ fun LaserHeistImmersionStage() {
     DisposableEffect(lifecycleOwner, engine) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> HeistSessionBridge.setStageForeground(true)
                 Lifecycle.Event.ON_PAUSE -> engine.onLifecyclePause()
-                Lifecycle.Event.ON_RESUME -> engine.onLifecycleResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    HeistSessionBridge.setStageForeground(true)
+                    engine.onLifecycleResume()
+                }
+                Lifecycle.Event.ON_STOP -> HeistSessionBridge.setStageForeground(false)
                 else -> Unit
             }
         }
