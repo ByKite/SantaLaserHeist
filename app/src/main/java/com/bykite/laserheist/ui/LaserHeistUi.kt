@@ -351,7 +351,7 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
                                 try {
                                     val result = nav.openStage(
                                         id = HEIST_STAGE_ID,
-                                        style = StageStyle.Full,
+                                        style = StageStyle.Mixed,
                                         upperLimbRenderMode = UpperLimbRenderMode.Visible,
                                     )
                                     Log.i(TAG, "openStage($HEIST_STAGE_ID) -> $result")
