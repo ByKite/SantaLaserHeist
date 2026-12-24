@@ -25,21 +25,21 @@ data class BodyCollisionReport(
 
 /**
  * High-precision upper-body + dual-hand spatial laser collision solver:
- *  - Head sphere (`r = 0.098m`)
- *  - Torso capsule (`r = 0.112m`), shortened above the real floor when crouched
- *  - Left & right bare-hand/forearm capsules (`wrist -> palm/index`, `r = 0.046m`, guarded against
+ *  - Forgiving visual-core head sphere (`r = 0.072m`) & torso capsule (`r = 0.082m`) so blind-spot
+ *    shoulders/occiput never trigger unfair phantom trips while side-stepping or ducking.
+ *  - Left & right bare-hand/forearm capsules (`wrist -> palm/index`, `r = 0.032m`, guarded against
  *    invalid `(0,0,0)` or out-of-range tracking glitches `> 1.25m` from head!)
- *  - Smooth continuous proximity field (`0.0` beyond `0.28m`, `1.0` at contact) driving live
+ *  - Smooth continuous proximity field (`0.0` beyond `0.30m`, `1.0` at contact) driving live
  *    warning rings sliding along each laser beam + spatial high-voltage buzz!
  */
 object BodyCollisionSolver {
-    const val HEAD_RADIUS_M = 0.098f
-    const val TORSO_RADIUS_M = 0.112f
+    const val HEAD_RADIUS_M = 0.072f
+    const val TORSO_RADIUS_M = 0.082f
     const val TORSO_TOP_DROP_M = 0.24f
     const val TORSO_BOTTOM_DROP_M = 0.62f
-    const val HAND_RADIUS_M = 0.046f
-    const val LASER_BEAM_RADIUS_M = 0.008f
-    const val PROXIMITY_RANGE_M = 0.28f
+    const val HAND_RADIUS_M = 0.032f
+    const val LASER_BEAM_RADIUS_M = 0.006f
+    const val PROXIMITY_RANGE_M = 0.30f
     const val MAX_VALID_HAND_DIST_FROM_HEAD_M = 1.25f
     // Subtracting translated world coordinates can move exact contact by a few float ULPs.
     internal const val DISTANCE_EPS_M = 1e-6f

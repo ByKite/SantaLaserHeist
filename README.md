@@ -2,7 +2,7 @@
 
 > **一句话定位**：面向 PICO Space Pro 全彩透视用户，把真实卧室、宿舍或客厅变成圣诞老人的立体激光金库——下腰、侧身、钻洞穿过贴墙光阵，亲手破解三环黄铜金库偷走礼盒，再在全屋红警扫射下捧着礼盒冲回起点（参赛作品：PICO × TRAE「圣诞空间奇境」空间作品征集赛）。
 
-- **应用包名 / 版本**：`com.bykite.laserheist` · `V1.0.0`（`minSdk 35` / `StageStyle.Mixed`）
+- **应用包名 / 版本**：`com.bykite.laserheist` · `V1.0.2`（`minSdk 35` / `DefaultWindowContainer` 透视大厅 + `StageStyle.Full` 360° 圣诞金库）
 - **开发框架**：PICO Spatial SDK `6.3.4` · Kotlin `2.0.0` · Jetpack Compose Spatial UI
 - **目标赛道**：PICO × TRAE「圣诞空间奇境」空间作品征集赛
 
@@ -31,14 +31,15 @@
 
 | 指标 | 当前实测结果 | 说明与复现路径 |
 | :--- | :---: | :--- |
-| 纯 Kotlin 核心单测 | **38 / 38 通过**（0 失败，含 90 Hz 连续往返零触碰通关回放与近墙安全拦截） | `./gradlew testDebugUnitTest --no-daemon` |
+| 纯 Kotlin 核心单测 | **39 / 39 通过**（0 失败，含宽间距 S 型 5 关切片扫描、90 Hz 连续往返通关回放与近墙拦截） | `./gradlew testDebugUnitTest --no-daemon` |
 | 碰撞核心函数零分配 | **0 字节 / 次**（仅限 `BodyCollisionSolver.evaluateInto` 热路径；12 束激光 + 双手连续扫掠，预热后两轮各 10 万次） | `BodyCollisionSolver.kt` + JVM `ThreadMXBean` |
-| Release 构建与 Lint | **0 错误**，未签名 Release APK 体积 `32.00 MiB`（签名装机包 `32.05 MiB`） | `./gradlew assembleRelease lintVitalRelease --no-daemon` |
+| PICO Space Pro 真机帧率 | **90 / 90 FPS 满帧稳态**（`PB3110MGL8200571B` 实测 `FrmCpu 1.77–2.47ms`、`FrmGpu 8.51–11.34ms`、`Stuck=0`、`AppSW=off`） | `adb logcat -s PxrMetric:I`（7 网格静态合批） |
+| Release 构建与 Lint | **0 错误**，未签名 Release APK 体积 `32.05 MiB`（本地签名装机包 `32.09 MiB`） | `./gradlew assembleRelease lintVitalRelease --no-daemon` |
 | 自建 PBR 3D 资产 | **5 套 GLB**（炮塔 `3,586` 面 / 金库基座 `4,490` 面 / 鲁道夫无人机 `4,770` 面 / 起点阵 `3,736` 面 / 圣诞礼盒 `9,499` 面·`416 KiB`） | `app/src/main/assets/models/`，32 处炮塔共享 GPU 材质实例 |
 | 定制 3D 空间拟音 | **8 条 48 kHz 16-bit WAV**（1 环境音 + 7 空间发射器，单线程串行 IO + 冷却节流） | `app/src/main/assets/audio/`、`HeistAudioController.kt` |
 | 模拟器端到端与持久化 | `Pico_Emulator_6_3` 冷启 `2.02s–2.42s`（`glbs=5/5`），强停冷重启后关卡战绩与房间档位完整恢复 | `HeistRecordStore.kt` + 上方 3 张模拟器实录图 |
 
-> 诚实边界说明：架构按真机 90 Hz 移动 XR 预算设计，Release APK 已签名并 AOT 编译至 PICO Space Pro 真机；佩戴状态下的稳态帧率（`PxrMetric`）与实墙手感录屏待佩戴真机复核后补齐。
+> 真机实测说明：`V1.0.2` 已在 PICO Space Pro（`PB3110MGL8200571B`）实机验证「透视大厅选关 → 点开始切入全沉浸金库 → 90/90 FPS 稳态运行 → 退出回透视大厅」完整闭环，首帧锚定世界坐标后转头与走动零漂移。
 
 ---
 
@@ -65,8 +66,8 @@ flowchart LR
 
 | PICO Spatial SDK 能力 | 源码位置 | 不可替代性说明 |
 | :--- | :--- | :--- |
-| `StageStyle.Mixed (1)` 全彩透视 | `app/src/main/AndroidManifest.xml` | 激光炮塔与金库直接叠加在真实客厅/卧室中，脱离全彩透视无法成立真实房间潜行体验 |
-| `MeshTrackingManager` & `PlaneTrackingManager` | `spatial/RoomWallSenseBridge.kt` | 识别真实地面与垂直墙面，令起终点贴地、激光锚定实墙并在过近墙体前自动安全拦截 |
+| `DefaultWindowContainer` + `StageStyle.Full` 双容器切换 | `app/src/main/AndroidManifest.xml`、`Main.kt` | 启动停留在现实透视大厅面板选关，点击「开始潜行」才切入 360° 圣诞午夜金库，退出自动回大厅并同步成绩 |
+| `PlaneTrackingManager` 地面高度感知 | `spatial/RoomWallSenseBridge.kt` | 启动沉浸前捕捉真实地面 `floorY`，首帧一次性世界锁定整座金库大厅与起终点 |
 | `HMDTrackingProvider` & `HandTrackingProvider` | `spatial/DualHandBodyTracker.kt` | 实时读取头部 6DoF 与左右手 `PALM / WRIST / INDEX_TIP`，驱动四部位碰撞与掌心托举战利品 |
 | Spatial ECS + `Entity.clone(shouldShareMaterialInstance)` | `spatial/LaserHeistEngine.kt` | 32 门墙面炮塔共享 GPU 材质实例，预池化更新避免运行期资产重建 |
 | `AttachmentPanel` + `backgroundMaterial` + `spatialHoverEffect` | `ui/LaserHeistUi.kt` | 近视友好大字号空间毛玻璃交互，提供原生手势悬停缩放反馈 |
@@ -82,7 +83,7 @@ flowchart LR
 git clone https://github.com/ByKite/SantaLaserHeist.git
 cd SantaLaserHeist
 
-# 1. 运行纯 Kotlin 核心 38 项单元测试（无需连接头显）
+# 1. 运行纯 Kotlin 核心 39 项单元测试（无需连接头显）
 ./gradlew testDebugUnitTest --no-daemon
 
 # 2. 构建未签名 Release APK 并执行 Lint 检查

@@ -363,14 +363,14 @@ class HeistGameController {
                         if (vaultPinchAllowRemote) hasExitedStartPadForRun = true
                         vaultCrackSec = (vaultCrackSec + safeDt).coerceAtMost(VAULT_CRACK_DURATION_SEC)
                     } else {
-                        vaultCrackSec = (vaultCrackSec - safeDt * 1.4f).coerceAtLeast(0f)
+                        vaultCrackSec = (vaultCrackSec - safeDt * 0.6f).coerceAtLeast(0f)
                     }
                     val crackProgress = (vaultCrackSec / VAULT_CRACK_DURATION_SEC).coerceIn(0f, 1f)
                     while (vaultTick < 3 && crackProgress >= (vaultTick + 1) * 0.25f) {
                         eventQueue.add(HeistEvent.VaultCrackTick(++vaultTick, vaultCore))
                     }
 
-                    if (crackProgress >= 1f) {
+                    if (crackProgress >= 1f - TIME_EPSILON_SEC) {
                         // Vault cracked! Transition to thrilling Red-Alert Escape!
                         vaultPinchLatchSec = 0f
                         vaultPinchAllowRemote = false
@@ -642,8 +642,8 @@ class HeistGameController {
 
     private fun computeGrade(alarms: Int, elapsedSec: Float, parSec: Float): HeistGrade {
         return when {
-            alarms == 0 && elapsedSec <= parSec * 1.55f -> HeistGrade.S
-            alarms <= 1 -> HeistGrade.A
+            alarms == 0 && elapsedSec <= parSec * 1.80f -> HeistGrade.S
+            alarms <= 2 -> HeistGrade.A
             else -> HeistGrade.B
         }
     }
@@ -666,14 +666,14 @@ class HeistGameController {
         private const val NEAR_MISS_EXIT_M = 0.17f
         private const val CONTACT_GUARD_SEC = 0.6f
         private const val NEAR_MISS_COOLDOWN_SEC = 1.5f
-        const val VAULT_CRACK_DURATION_SEC = 0.50f
-        const val VAULT_GRAB_RADIUS_M = 0.44f
-        const val VAULT_PINCH_MAX_DIST_M = 0.82f
-        const val VAULT_PINCH_LATCH_SEC = 0.56f
+        const val VAULT_CRACK_DURATION_SEC = 0.35f
+        const val VAULT_GRAB_RADIUS_M = 0.52f
+        const val VAULT_PINCH_MAX_DIST_M = 0.90f
+        const val VAULT_PINCH_LATCH_SEC = 0.42f
         const val EXTRACTION_PAD_RADIUS_M = 0.58f
         const val START_RETURN_RADIUS_M = 0.75f
-        const val MERCY_INVULNERABLE_SEC = 1.05f
-        const val ESCAPE_SPEED_MULTIPLIER = 1.24f
+        const val MERCY_INVULNERABLE_SEC = 1.65f
+        const val ESCAPE_SPEED_MULTIPLIER = 1.10f
         const val RED_ALERT_PULSE_INTERVAL_SEC = 1.85f
 
         fun formatSec(sec: Float): String {

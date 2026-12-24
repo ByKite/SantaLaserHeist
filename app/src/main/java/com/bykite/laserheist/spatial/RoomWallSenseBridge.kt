@@ -97,29 +97,36 @@ class RoomWallSenseBridge(
     var latestEstimate: RoomFloorEstimate = RoomFloorEstimate(null, 0, 0)
         private set
 
-    fun startTracking() {
+    private var meshTrackingActive = false
+
+    fun startTracking(enableMeshTracking: Boolean = false) {
         stopTracking()
         scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+        meshTrackingActive = false
 
-        runCatching {
-            MeshTrackingManager.start()
-            meshSub = MeshTrackingManager.subscribeAnchorUpdate { update ->
-                val s = scope ?: return@subscribeAnchorUpdate
-                s.launch {
-                    when (update.event) {
-                        AnchorUpdate.Event.ADDED, AnchorUpdate.Event.LOADED, AnchorUpdate.Event.UPDATED ->
-                            handleMeshAnchor(update.anchor)
-                        AnchorUpdate.Event.REMOVED -> handleMeshRemoved(update.anchor.anchorUUID)
-                        AnchorUpdate.Event.UNKNOWN -> Unit
+        if (enableMeshTracking) {
+            runCatching {
+                MeshTrackingManager.start()
+                meshTrackingActive = true
+                meshSub = MeshTrackingManager.subscribeAnchorUpdate { update ->
+                    val s = scope ?: return@subscribeAnchorUpdate
+                    s.launch {
+                        when (update.event) {
+                            AnchorUpdate.Event.ADDED, AnchorUpdate.Event.LOADED, AnchorUpdate.Event.UPDATED ->
+                                handleMeshAnchor(update.anchor)
+                            AnchorUpdate.Event.REMOVED -> handleMeshRemoved(update.anchor.anchorUUID)
+                            AnchorUpdate.Event.UNKNOWN -> Unit
+                        }
                     }
                 }
+                scope?.launch {
+                    val existing = runCatching { MeshTrackingManager.loadAllAnchors() }.getOrNull()
+                    existing?.forEach { handleMeshAnchor(it) }
+                }
+            }.onFailure { e ->
+                meshTrackingActive = false
+                Log.w(TAG, "MeshTrackingManager unavailable (virtual corridor walls active): ${e.message}")
             }
-            scope?.launch {
-                val existing = runCatching { MeshTrackingManager.loadAllAnchors() }.getOrNull()
-                existing?.forEach { handleMeshAnchor(it) }
-            }
-        }.onFailure { e ->
-            Log.w(TAG, "MeshTrackingManager unavailable (virtual corridor walls active): ${e.message}")
         }
 
         runCatching {
@@ -172,7 +179,10 @@ class RoomWallSenseBridge(
         meshLastBuiltMs.clear()
         trackedPlanes.clear()
 
-        runCatching { MeshTrackingManager.stop() }
+        if (meshTrackingActive) {
+            meshTrackingActive = false
+            runCatching { MeshTrackingManager.stop() }
+        }
         runCatching { PlaneTrackingManager.stop() }
     }
 
@@ -189,8 +199,14 @@ class RoomWallSenseBridge(
      * Filters out horizontal surfaces (`|normal.y| > 0.65`, e.g. beds, tables, floor, ceiling) and enforces
      * a minimum walkable half-span (`>= 0.72m`) so furniture never collapses a beam.
      */
-    fun clampBeamToRealWalls(scene: Scene, rawStart: Vec3, rawEnd: Vec3): Pair<Vec3, Vec3> {
-        if (meshEntries.isEmpty()) return rawStart to rawEnd
+    fun clampBeamToRealWalls(
+        scene: Scene,
+        rawStart: Vec3,
+        rawEnd: Vec3,
+        clampStart: Boolean = true,
+        clampEnd: Boolean = true,
+    ): Pair<Vec3, Vec3> {
+        if (meshEntries.isEmpty() || (!clampStart && !clampEnd)) return rawStart to rawEnd
         val mid = (rawStart + rawEnd) * 0.5f
         val halfVec = rawEnd - mid
         val halfLen = halfVec.length()
@@ -233,8 +249,8 @@ class RoomWallSenseBridge(
             if (bestDist.isFinite()) mid + rayDir * (bestDist - 0.012f) else fallback
         }.getOrDefault(fallback)
 
-        val clampedEnd = probeVerticalWall(dir, rawEnd)
-        val clampedStart = probeVerticalWall(-dir, rawStart)
+        val clampedEnd = if (clampEnd) probeVerticalWall(dir, rawEnd) else rawEnd
+        val clampedStart = if (clampStart) probeVerticalWall(-dir, rawStart) else rawStart
         return clampedStart to clampedEnd
     }
 

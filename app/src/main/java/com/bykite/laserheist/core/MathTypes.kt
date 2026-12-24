@@ -83,10 +83,10 @@ data class CorridorFrame(
 
     fun toWorld(u: Float, yM: Float, zFrac: Float): Vec3 {
         val lateral = u * widthM * 0.5f
-        val height = if (yM > 0.55f) {
-            (yM * heightScale).coerceIn(0.50f, ceilingM - 0.08f)
-        } else {
-            yM.coerceIn(0f, ceilingM - 0.08f)
+        val height = when {
+            yM >= CEILING_ANCHOR_MIN_M -> ceilingM - 0.08f
+            yM > 0.55f -> (yM * heightScale).coerceIn(0.50f, ceilingM - 0.08f)
+            else -> yM.coerceIn(0f, ceilingM - 0.08f)
         }
         val depth = zFrac.coerceIn(0f, 1f) * lengthM
         return Vec3(
@@ -99,6 +99,7 @@ data class CorridorFrame(
     companion object {
         const val VAULT_CORE_HEIGHT_M = 1.24f
         const val DEFAULT_EYE_TO_FLOOR_M = 1.56f
+        const val CEILING_ANCHOR_MIN_M = 2.24f
         const val MIN_CORRIDOR_LENGTH_M = 1.45f
         const val WALL_VAULT_BUFFER_M = 0.38f
         const val MIN_SAFE_WALL_CLEARANCE_M = MIN_CORRIDOR_LENGTH_M + WALL_VAULT_BUFFER_M

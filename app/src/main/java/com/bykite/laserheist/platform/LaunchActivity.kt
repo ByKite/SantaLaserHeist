@@ -1,6 +1,7 @@
 package com.bykite.laserheist.platform
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.core.app.ActivityCompat
@@ -11,7 +12,18 @@ import java.lang.ref.WeakReference
 
 class LaunchActivity : SpatialLaunchActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Guard against duplicate SpatialLaunchActivity instances creating stacked AttachmentPanels
+        val prev = currentActivityRef?.get()
+        if (prev != null && prev !== this && !prev.isFinishing && !prev.isDestroyed) {
+            prev.finish()
+        }
         super.onCreate(savedInstanceState)
+        currentActivityRef = WeakReference(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
         currentActivityRef = WeakReference(this)
     }
 

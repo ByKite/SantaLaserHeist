@@ -18,8 +18,12 @@ class HeistCoreTest {
         drainEvents()
     }
 
-    private fun HeistGameController.atFirstBeam(clearance: Float, x: Float = 0f): BodyPoseSample {
-        val beam = evaluatedLasers.first()
+    private fun HeistGameController.atStaticHorizontalBeam(clearance: Float, x: Float = 0f): BodyPoseSample {
+        val beam = evaluatedLasers.first {
+            it.spec.behavior == LaserBehavior.Static &&
+                kotlin.math.abs(it.spec.a.u) >= 0.99f &&
+                kotlin.math.abs(it.spec.b.u) >= 0.99f
+        }
         val dz = BodyCollisionSolver.HEAD_RADIUS_M + BodyCollisionSolver.LASER_BEAM_RADIUS_M + clearance
         return start.copy(headPos = Vec3(x, beam.startWorld.y, beam.startWorld.z + dz))
     }
@@ -69,14 +73,57 @@ class HeistCoreTest {
 
     @Test
     fun allFiveMissionsRespectSafeStartAndVaultZonesAndPoolCap() {
+        fun isAnchoredOnRoomBoundary(p: CorridorPoint): Boolean {
+            return kotlin.math.abs(p.u) >= 0.99f ||
+                p.yM <= LevelCatalog.FLOOR_ANCHOR_Y_M + 0.03f ||
+                p.yM >= CorridorFrame.CEILING_ANCHOR_MIN_M
+        }
         for (mission in LevelCatalog.missions) {
             assertTrue("Mission ${mission.id} exceeds pool cap", mission.lasers.size <= LevelCatalog.MAX_POOL_LASERS)
             assertTrue("Mission ${mission.id} should have >= 6 lasers", mission.lasers.size >= 6)
             for (laser in mission.lasers) {
                 assertTrue("Start pad zone must stay clear in mission ${mission.id}", laser.a.zFrac >= 0.28f && laser.b.zFrac >= 0.28f)
                 assertTrue("Vault grab zone must stay clear in mission ${mission.id}", laser.a.zFrac <= 0.86f && laser.b.zFrac <= 0.86f)
-                assertTrue("No mid-air floating turrets in mission ${mission.id}", kotlin.math.abs(laser.a.u) >= 0.99f && kotlin.math.abs(laser.b.u) >= 0.99f)
+                assertTrue(
+                    "No mid-air floating turrets in mission ${mission.id}: ${laser.a} -> ${laser.b}",
+                    isAnchoredOnRoomBoundary(laser.a) && isAnchoredOnRoomBoundary(laser.b),
+                )
             }
+            // Enforce generous longitudinal gate spacing so players can stand up & stride between gates!
+            val gateDepths = mission.lasers
+                .filter { it.a.yM < CorridorFrame.CEILING_ANCHOR_MIN_M || it.b.yM < CorridorFrame.CEILING_ANCHOR_MIN_M }
+                .map { ((it.a.zFrac + it.b.zFrac) * 0.5f * 100f).toInt() / 100f }
+                .distinct()
+                .sorted()
+            val minExpectedSpacing = if (mission.id <= 4) 0.24f else 0.18f
+            for (i in 1 until gateDepths.size) {
+                val gap = gateDepths[i] - gateDepths[i - 1]
+                assertTrue(
+                    "Mission ${mission.id} gate gap $gap too tight between ${gateDepths[i - 1]} and ${gateDepths[i]}",
+                    gap >= minExpectedSpacing - 1e-4f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun missionsCannotBeCheesedByStraightCenterCrouch() {
+        val dt = 1f / 90f
+        for (mission in LevelCatalog.missions) {
+            val ctrl = HeistGameController()
+            ctrl.selectMission(mission.id)
+            ctrl.selectPreset(CorridorPreset.STANDARD, Vec3(0f, 1.56f, 0f), Vec3.FORWARD, floorY = 0f)
+            ctrl.startMission()
+            repeat(81) { ctrl.step(dt, start) }
+            val endZ = ctrl.corridor.lengthM - 0.32f
+            for (i in 1..200) {
+                val z = -endZ * (i / 200f)
+                ctrl.step(dt, BodyPoseSample(Vec3(0f, 0.92f, z), Vec3.FORWARD))
+            }
+            assertTrue(
+                "Mission ${mission.id} must NOT allow straight u=0 crouch-cheese without triggering a partition gate!",
+                ctrl.uiState.alarmCount > 0,
+            )
         }
     }
 
@@ -152,12 +199,12 @@ class HeistCoreTest {
         assertEquals(HeistPhase.INFILTRATE, ctrl.uiState.phase)
         assertEquals(0, ctrl.uiState.alarmCount)
 
-        // Move cleanly to Vault and reach hand into Vault core to crack it
+        // Move cleanly through Gate 3's open left lane to Vault and reach hand into Vault core to crack it
         val vaultCore = ctrl.corridor.vaultCorePos
         val atVault = BodyPoseSample(
-            headPos = vaultCore + Vec3(0f, 0.25f, 0.35f),
+            headPos = vaultCore + Vec3(-0.35f, 0.25f, 0.35f),
             headForward = Vec3.FORWARD,
-            rightWristPos = vaultCore + Vec3(0f, 0f, 0.22f),
+            rightWristPos = vaultCore + Vec3(-0.15f, 0f, 0.22f),
             rightHandPos = vaultCore,
         )
         repeat(15) { ctrl.step(0.05f, atVault) }
@@ -187,13 +234,13 @@ class HeistCoreTest {
         repeat(20) { ctrl.step(0.05f, startStand) }
         assertEquals(HeistPhase.INFILTRATE, ctrl.uiState.phase)
 
-        // Stand directly inside beam #0 for 0.5s (10 frames)
+        // Stand directly inside beam #0 for 1.0s (20 frames)
         val beam0 = ctrl.evaluatedLasers.first()
         val beamMid = (beam0.startWorld + beam0.endWorld) * 0.5f
         val touchingPose = BodyPoseSample(headPos = beamMid, headForward = Vec3.FORWARD)
-        repeat(10) { ctrl.step(0.05f, touchingPose) }
+        repeat(20) { ctrl.step(0.05f, touchingPose) }
 
-        assertEquals("1.05s mercy cooldown must count only 1 alarm during 0.5s touch", 1, ctrl.uiState.alarmCount)
+        assertEquals("1.65s mercy cooldown must count only 1 alarm during 1.0s touch", 1, ctrl.uiState.alarmCount)
     }
 
     @Test
@@ -207,14 +254,14 @@ class HeistCoreTest {
         repeat(20) { ctrl.step(0.05f, startStand) }
         assertEquals(HeistPhase.INFILTRATE, ctrl.uiState.phase)
 
-        // Advance into OFF window (onSec=1.65 -> t=2.0s is OFF)
-        repeat(40) { ctrl.step(0.05f, startStand) }
+        // Advance into OFF window (onSec=1.30 -> t=1.60s is OFF)
+        repeat(32) { ctrl.step(0.05f, startStand) }
         val pulseBeamOff = ctrl.evaluatedLasers.first()
         assertFalse("Pulse beam should be non-lethal during OFF window", pulseBeamOff.isLethal)
         assertFalse("Pulse beam should be invisible during OFF window", pulseBeamOff.isVisible)
 
-        // Advance into WARN telegraph window (on+off=3.0 -> t=3.2s is WARN, visible but still non-lethal!)
-        repeat(24) { ctrl.step(0.05f, startStand) }
+        // Advance into WARN telegraph window (on+off=3.35 -> t=3.55s is WARN, visible but still non-lethal!)
+        repeat(39) { ctrl.step(0.05f, startStand) }
         val pulseBeamWarn = ctrl.evaluatedLasers.first()
         assertFalse("Warning telegraph must stay non-lethal for fairness", pulseBeamWarn.isLethal)
         assertTrue("Warning telegraph must be visibly flashing", pulseBeamWarn.isWarning && pulseBeamWarn.isVisible)
@@ -289,9 +336,9 @@ class HeistCoreTest {
         ctrl.recenterCorridor(Vec3(0f, 3.56f, 0f), Vec3.FORWARD, 2f)
         ctrl.startMission()
         repeat(18) { ctrl.step(0.05f, start.copy(headPos = Vec3(0f, 3.56f, 0f))) }
-        val ankle = ctrl.evaluatedLasers[2]
-        val crouch = start.copy(headPos = Vec3(0f, 2.9f, ankle.startWorld.z))
-        assertNull(ctrl.step(0.01f, crouch).tripped)
+        val gate2Bar = ctrl.evaluatedLasers[3] // Gate 2 horizontal bar at y = floor + 1.34m = 3.34m
+        val gentleBow = start.copy(headPos = Vec3(0f, 3.12f, gate2Bar.startWorld.z))
+        assertNull(ctrl.step(0.01f, gentleBow).tripped)
         assertEquals(0, ctrl.uiState.alarmCount)
     }
 
@@ -300,7 +347,7 @@ class HeistCoreTest {
         val lasers = listOf(beam(1.2f))
         for (part in listOf(BodyPart.LEFT_HAND, BodyPart.RIGHT_HAND)) {
             fun pose(z: Float): BodyPoseSample {
-                val hand = Vec3(0.2f, 1.252f, z)
+                val hand = Vec3(0.2f, 1.236f, z)
                 val body = start.copy(headPos = Vec3(0f, 1.56f, 0.5f))
                 return if (part == BodyPart.LEFT_HAND) body.copy(leftHandPos = hand) else body.copy(rightHandPos = hand)
             }
@@ -323,8 +370,8 @@ class HeistCoreTest {
         fun trip(old: BodyPoseSample, z: Float) = BodyCollisionSolver.evaluate(pose(z), lasers, prevBody = old).tripped
         assertNotNull(trip(pose(-0.225f), 0.225f))
         assertNull(trip(pose(-0.226f), 0.225f))
-        assertNull(trip(pose(0.05f), 0.059f))
-        assertNotNull(trip(pose(0.05f), 0.061f))
+        assertNull(trip(pose(0.035f), 0.044f))
+        assertNotNull(trip(pose(0.035f), 0.046f))
         assertNull(trip(pose(-0.1f).copy(rightWristPos = Vec3(Float.NaN, 0f, 0f)), 0.1f))
         assertNull(trip(pose(-0.1f).copy(headPos = Vec3(0f, 1.56f, 3f)), 0.1f))
         assertNotNull(trip(pose(-0.6f), 0f))
@@ -333,9 +380,11 @@ class HeistCoreTest {
     @Test
     fun controllerSweepsConsecutiveSamplesAndDropsHistoryOnRecenter() {
         val ctrl = armed()
-        val center = ctrl.evaluatedLasers.first().closestBeamPoint
-        val before = start.copy(leftHandPos = center + Vec3.FORWARD * 0.12f)
-        val after = start.copy(leftHandPos = center - Vec3.FORWARD * 0.12f)
+        val beam0 = ctrl.evaluatedLasers.first()
+        val center = (beam0.startWorld + beam0.endWorld) * 0.5f
+        val safeHead = Vec3(0.55f, center.y, center.z + 0.35f)
+        val before = BodyPoseSample(safeHead, Vec3.FORWARD, leftHandPos = center + Vec3.FORWARD * 0.12f)
+        val after = BodyPoseSample(safeHead, Vec3.FORWARD, leftHandPos = center - Vec3.FORWARD * 0.12f)
         assertNull(ctrl.step(0.01f, before).tripped)
         ctrl.recenterCorridor(start.headPos, Vec3.FORWARD, 0f)
         assertNull(ctrl.step(0.01f, after).tripped)
@@ -360,21 +409,26 @@ class HeistCoreTest {
     @Test
     fun nearMissRequiresEntryThenExitAndKeepsTightestPoint() {
         val ctrl = armed()
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.111f))
+        val staticBeam = ctrl.evaluatedLasers.first {
+            it.spec.behavior == LaserBehavior.Static &&
+                kotlin.math.abs(it.spec.a.u) >= 0.99f &&
+                kotlin.math.abs(it.spec.b.u) >= 0.99f
+        }
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.111f))
         ctrl.step(0.05f, start)
         assertEquals(0, ctrl.uiState.nearMissCount)
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.11f))
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.04f, x = 0.32f))
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.169f))
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.11f))
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.04f, x = 0.32f))
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.169f))
         assertEquals(0, ctrl.uiState.nearMissCount)
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.17f))
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.17f))
         assertEquals(1, ctrl.uiState.nearMissCount)
         val event = ctrl.drainEvents().filterIsInstance<HeistEvent.NearMiss>().single()
-        assertEquals(0, event.laserIndex)
+        assertEquals(staticBeam.index, event.laserIndex)
         assertEquals(4, event.clearanceCm)
         assertEquals(1, event.comboCount)
         assertEquals(0.32f, event.pos.x, 1e-5f)
-        assertEquals(ctrl.evaluatedLasers.first().startWorld.z, event.pos.z, 1e-5f)
+        assertEquals(staticBeam.startWorld.z, event.pos.z, 1e-5f)
     }
 
     @Test
@@ -383,10 +437,10 @@ class HeistCoreTest {
             val ctrl = armed()
             ctrl.recenterCorridor(Vec3(0f, 1.56f, z), Vec3.FORWARD, 0f)
             ctrl.step(0.05f, start.copy(headPos = Vec3(0f, 1.56f, z)))
-            ctrl.step(0.05f, ctrl.atFirstBeam(0.11f))
-            ctrl.step(0.05f, ctrl.atFirstBeam(0.17f))
+            ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.11f))
+            ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.17f))
             assertEquals(1, ctrl.uiState.nearMissCount)
-            assertEquals(0f, ctrl.step(0.05f, ctrl.atFirstBeam(0f)).tripped!!.surfaceDistanceM, 1e-6f)
+            assertEquals(0f, ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0f)).tripped!!.surfaceDistanceM, 1e-6f)
             assertEquals(1, ctrl.uiState.alarmCount)
         }
     }
@@ -394,13 +448,17 @@ class HeistCoreTest {
     @Test
     fun nearMissCooldownIsPerLaserAndDoesNotQueueSuppressedPasses() {
         val ctrl = armed()
-        val near = ctrl.atFirstBeam(0.06f)
+        val near = ctrl.atStaticHorizontalBeam(0.06f)
+        val staticBeam = ctrl.evaluatedLasers.first {
+            it.spec.behavior == LaserBehavior.Static &&
+                kotlin.math.abs(it.spec.a.u) >= 0.99f &&
+                kotlin.math.abs(it.spec.b.u) >= 0.99f
+        }
         ctrl.step(0.05f, near)
         ctrl.step(0.05f, start)
-        val first = ctrl.evaluatedLasers.first()
-        val pair = first.startWorld to first.endWorld
+        val pair = staticBeam.startWorld to staticBeam.endWorld
         // Put a second emitter on the same line through the real-wall callback.
-        ctrl.step(0.05f, near) { i, a, b -> if (i == 1) pair else a to b }
+        ctrl.step(0.05f, near) { i, a, b -> if (i == 0) pair else a to b }
         ctrl.step(0.05f, start)
         assertEquals(2, ctrl.uiState.nearMissCount)
         repeat(25) { ctrl.step(0.05f, start) }
@@ -412,16 +470,16 @@ class HeistCoreTest {
         ctrl.step(0.05f, near)
         ctrl.step(0.05f, start)
         val events = ctrl.drainEvents().filterIsInstance<HeistEvent.NearMiss>()
-        assertEquals(listOf(0, 1, 0), events.map { it.laserIndex })
+        assertEquals(listOf(staticBeam.index, 0, staticBeam.index), events.map { it.laserIndex })
         assertEquals(listOf(1, 2, 3), events.map { it.comboCount })
     }
 
     @Test
     fun alarmCancelsThePassAndBlocksReentryForSixTenths() {
         val ctrl = armed()
-        val near = ctrl.atFirstBeam(0.05f)
+        val near = ctrl.atStaticHorizontalBeam(0.05f)
         ctrl.step(0.05f, near)
-        ctrl.step(0.05f, ctrl.atFirstBeam(-0.02f))
+        ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(-0.02f))
         ctrl.step(0.05f, start)
         repeat(8) { ctrl.step(0.05f, start) }
         ctrl.step(0.05f, near)
@@ -440,9 +498,9 @@ class HeistCoreTest {
         for (guard in listOf(false, true)) {
             val ctrl = armed()
             repeat(2700) { ctrl.step(dt, start) }
-            val near = ctrl.atFirstBeam(0.11f)
+            val near = ctrl.atStaticHorizontalBeam(0.11f)
             if (guard) {
-                ctrl.step(dt, ctrl.atFirstBeam(-0.01f))
+                ctrl.step(dt, ctrl.atStaticHorizontalBeam(-0.01f))
             } else {
                 ctrl.step(dt, near)
                 ctrl.step(dt, start)
@@ -451,7 +509,7 @@ class HeistCoreTest {
             val frames = if (guard) 54 else 135
             repeat(frames - 2) { ctrl.step(dt, start) }
             ctrl.step(dt, near)
-            ctrl.step(dt, ctrl.atFirstBeam(0.17f))
+            ctrl.step(dt, ctrl.atStaticHorizontalBeam(0.17f))
             assertEquals(if (guard) 1 else 2, ctrl.uiState.nearMissCount)
             assertEquals((2700 + frames + if (guard) 1 else 2) / 90f, ctrl.uiState.elapsedSec, 1e-5f)
         }
@@ -459,15 +517,18 @@ class HeistCoreTest {
 
     @Test
     fun pulseGoingDarkDoesNotAwardAnEscapeOrCarryItToTheNextCycle() {
-        val ctrl = armed(3)
-        repeat(31) { ctrl.step(0.05f, start) }
-        ctrl.step(0.05f, ctrl.atFirstBeam(0.05f))
-        assertTrue(ctrl.evaluatedLasers.first().isLethal)
-        ctrl.step(0.08f, start)
-        assertFalse(ctrl.evaluatedLasers.first().isVisible)
-        repeat(41) { ctrl.step(0.05f, start) }
-        assertTrue(ctrl.evaluatedLasers.first().isLethal)
-        assertTrue(ctrl.drainEvents().filterIsInstance<HeistEvent.NearMiss>().none { it.laserIndex == 0 })
+        val ctrl2 = armed(3) // on=1.30, off=2.05, warn=0.65 (cycle=4.00)
+        repeat(24) { ctrl2.step(0.05f, start) } // t = 1.20s (ON)
+        val pulse0 = ctrl2.evaluatedLasers.first()
+        val dz = BodyCollisionSolver.HEAD_RADIUS_M + BodyCollisionSolver.LASER_BEAM_RADIUS_M + 0.05f
+        val nearPulse = start.copy(headPos = Vec3(0f, pulse0.startWorld.y, pulse0.startWorld.z + dz))
+        ctrl2.step(0.05f, nearPulse) // t = 1.25s (ON)
+        assertTrue(ctrl2.evaluatedLasers.first().isLethal)
+        ctrl2.step(0.08f, start) // t = 1.33s (OFF!)
+        assertFalse(ctrl2.evaluatedLasers.first().isVisible)
+        repeat(55) { ctrl2.step(0.05f, start) } // t = 4.08s (next cycle ON)
+        assertTrue(ctrl2.evaluatedLasers.first().isLethal)
+        assertTrue(ctrl2.drainEvents().filterIsInstance<HeistEvent.NearMiss>().none { it.laserIndex == 0 })
     }
 
     @Test
@@ -527,19 +588,20 @@ class HeistCoreTest {
         val target = ctrl.corridor.vaultCorePos
         val reach = start.copy(headPos = target + Vec3.UP * 0.25f, rightHandPos = target)
         fun ticks() = ctrl.drainEvents().filterIsInstance<HeistEvent.VaultCrackTick>()
-        ctrl.step(0.0625f, reach)
+        val eighth = HeistGameController.VAULT_CRACK_DURATION_SEC / 8f
+        ctrl.step(eighth, reach)
         assertTrue(ticks().isEmpty())
-        ctrl.step(0.0625f, reach)
+        ctrl.step(eighth, reach)
         assertEquals(listOf(HeistEvent.VaultCrackTick(1, target)), ticks())
-        repeat(2) { ctrl.step(0.0625f, reach) }
+        repeat(2) { ctrl.step(eighth, reach) }
         assertEquals(listOf(HeistEvent.VaultCrackTick(2, target)), ticks())
-        repeat(4) { ctrl.step(0.0625f, start) }
+        repeat(8) { ctrl.step(eighth * 2f, start) }
         assertEquals(0f, ctrl.uiState.vaultCrackProgress, 0f)
-        repeat(5) { ctrl.step(0.0625f, reach) }
+        repeat(5) { ctrl.step(eighth, reach) }
         assertTrue(ticks().isEmpty())
-        ctrl.step(0.0625f, reach)
+        ctrl.step(eighth, reach)
         assertEquals(listOf(HeistEvent.VaultCrackTick(3, target)), ticks())
-        repeat(2) { ctrl.step(0.0625f, reach) }
+        repeat(2) { ctrl.step(eighth, reach) }
         assertEquals(listOf(HeistEvent.VaultUnlocked(target)), ctrl.drainEvents())
     }
 
@@ -547,7 +609,7 @@ class HeistCoreTest {
     fun victoryHighlightsTwoCleanPassesWithoutChangingGradeOrLeakingToNextRun() {
         val ctrl = armed()
         repeat(2) {
-            ctrl.step(0.05f, ctrl.atFirstBeam(0.08f))
+            ctrl.step(0.05f, ctrl.atStaticHorizontalBeam(0.08f))
             ctrl.step(0.05f, start)
             repeat(30) { ctrl.step(0.05f, start) }
         }
@@ -597,7 +659,7 @@ class HeistCoreTest {
         assertEquals(CorridorPreset.COMPACT.widthM, ctrl.corridor.widthM, 0f)
         assertEquals(Vec3(2f, 0f, 3f), ctrl.corridor.origin)
         assertEquals(1.74f, ctrl.corridor.standingEyeHeightM, 1e-5f)
-        assertEquals(2f + 0.30f * CorridorPreset.COMPACT.lengthM, ctrl.evaluatedLasers.first().startWorld.x, 1e-5f)
+        assertEquals(2f + 0.28f * CorridorPreset.COMPACT.lengthM, ctrl.evaluatedLasers.first().startWorld.x, 1e-5f)
         assertTrue(ctrl.drainEvents().isEmpty())
     }
 
@@ -634,7 +696,7 @@ class HeistCoreTest {
         BodyCollisionSolver.evaluateInto(start, beams, buffer)
         assertEquals(1, buffer.trippedSlot)
         assertEquals(0, buffer.warningSlot)
-        assertEquals(0.094f, buffer.surfaceDistanceM[0], 1e-5f)
+        assertEquals(0.122f, buffer.surfaceDistanceM[0], 1e-5f)
         assertEquals(0.5f, buffer.beamFraction[1], 1e-5f)
         assertEquals(7, BodyCollisionSolver.evaluate(start, beams).tripped?.laserIndex)
         val safe = listOf(laser.copy(isVisible = false), laser.copy(isLethal = false, isWarning = true))
@@ -651,9 +713,13 @@ class HeistCoreTest {
         val first = ctrl.step(1f / 90f, start)
         val savedPoints = first.perLaserClosestPoint.copyOf()
         val buffer = BodyCollisionSolver.Buffer()
-        fun hands(z: Float) = start.copy(leftHandPos = Vec3(-0.2f, 1.06f, z), rightHandPos = Vec3(0.2f, 1.06f, z))
-        val near = hands(-0.72f)
-        val far = hands(-0.55f)
+        val pillar = ctrl.evaluatedLasers.first()
+        fun hands(dz: Float) = start.copy(
+            leftHandPos = Vec3(pillar.startWorld.x + 0.04f, 1.15f, pillar.startWorld.z + dz),
+            rightHandPos = Vec3(pillar.startWorld.x + 0.14f, 1.15f, pillar.startWorld.z + dz),
+        )
+        val near = hands(0.08f)
+        val far = hands(0.24f)
         var prev = start
         repeat(2700) { frame ->
             val body = if (frame % 2 == 0) near else far
@@ -747,10 +813,11 @@ class HeistCoreTest {
 
     @Test
     fun continuousRoundTripWalkthroughClearsMissionOneCompactAndStandardWithZeroAlarms() {
-        // Step-by-step 90 Hz continuous human walk (standing -> duck to 0.92m -> step over 0.34m -> reach Vault
-        // -> turn 180° -> evade Red-Alert sweeper -> return to Start Pad) proving a real continuous 0-alarm S-Rank path!
+        // Real multi-action spy walk: stand upright & side-step RIGHT around Gate 1 (z=0.28)
+        // -> gentle bow under Gate 2 (y=1.34m, z=0.57) -> stand upright & side-step LEFT around Gate 3 (z=0.86)
+        // -> crack Vault -> wait for Gate 2 Red-Alert pulse OFF window -> return to Start Pad for 0-alarm S-Rank!
         val dt = 1f / 90f
-        for (preset in listOf(CorridorPreset.COMPACT, CorridorPreset.STANDARD)) {
+        for (preset in CorridorPreset.entries) {
             val ctrl = HeistGameController()
             ctrl.selectMission(1)
             ctrl.selectPreset(preset, Vec3(0f, 1.56f, 0f), Vec3.FORWARD, floorY = 0f)
@@ -758,40 +825,57 @@ class HeistCoreTest {
             repeat(81) { ctrl.step(dt, start) }
             assertEquals(HeistPhase.INFILTRATE, ctrl.uiState.phase)
 
-            val endZ = ctrl.corridor.lengthM - 0.36f
-            // Smooth crouch down to 0.92m eye height, walk all the way to Vault, reach in to crack
-            for (i in 1..45) {
-                val y = 1.56f - 0.64f * (i / 45f)
-                ctrl.step(dt, BodyPoseSample(Vec3(0f, y, 0f), Vec3.FORWARD))
+            val halfW = ctrl.corridor.widthM * 0.5f
+            val rightLaneX = halfW * 0.55f
+            val leftLaneX = -halfW * 0.55f
+            val len = ctrl.corridor.lengthM
+
+            fun walk(from: Vec3, to: Vec3, frames: Int, fwd: Vec3 = Vec3.FORWARD) {
+                for (i in 1..frames) {
+                    if (ctrl.uiState.phase == HeistPhase.VICTORY) return
+                    val t = i.toFloat() / frames
+                    ctrl.step(dt, BodyPoseSample(from.lerp(to, t), fwd))
+                }
             }
-            for (i in 1..240) {
-                val z = -endZ * (i / 240f)
-                ctrl.step(dt, BodyPoseSample(Vec3(0f, 0.92f, z), Vec3.FORWARD))
-            }
+
+            // Waypoints with comfortable standing height (1.56m) and only a light bow (1.12m) at Gate 2!
+            val pStart = Vec3(0f, 1.56f, 0f)
+            val pGate1Approach = Vec3(rightLaneX, 1.56f, -len * 0.14f)
+            val pGate1Clear = Vec3(rightLaneX, 1.56f, -len * 0.42f)
+            val pGate2Bow = Vec3(0f, 1.12f, -len * 0.57f)
+            val pGate3Approach = Vec3(leftLaneX, 1.56f, -len * 0.72f)
+            val pVaultFront = Vec3(leftLaneX * 0.5f, 1.56f, -(len - 0.34f))
+
+            walk(pStart, pGate1Approach, 30)
+            walk(pGate1Approach, pGate1Clear, 45)
+            walk(pGate1Clear, pGate2Bow, 45)
+            walk(pGate2Bow, pGate3Approach, 45)
+            walk(pGate3Approach, pVaultFront, 45)
+
             val crackPose = BodyPoseSample(
-                headPos = Vec3(0f, 1.05f, -endZ),
+                headPos = pVaultFront,
                 headForward = Vec3.FORWARD,
                 rightWristPos = ctrl.corridor.vaultCorePos + Vec3(0f, 0f, 0.20f),
                 rightHandPos = ctrl.corridor.vaultCorePos,
             )
-            repeat(55) { ctrl.step(dt, crackPose) }
+            repeat(40) { ctrl.step(dt, crackPose) }
             assertEquals("Continuous walk must reach Red-Alert Escape ($preset)", HeistPhase.ESCAPE_RED_ALERT, ctrl.uiState.phase)
-            assertEquals("Outbound continuous crawl must trigger 0 alarms ($preset)", 0, ctrl.uiState.alarmCount)
+            assertEquals("Outbound multi-action walk must trigger 0 alarms ($preset)", 0, ctrl.uiState.alarmCount)
 
-            // Wait briefly if Red-Alert vertical sweeper (#6) is currently dipping low, then sprint back crouched!
+            // Return through Gate 3 left lane, wait for Gate 2 Red-Alert pulse OFF window, bow under Gate 2, right lane past Gate 1!
+            walk(pVaultFront, pGate3Approach, 45, Vec3(0f, 0f, 1f))
             var guardFrames = 0
-            while (guardFrames < 270) {
-                val sweeper = ctrl.evaluatedLasers.first { it.spec.escapeOnly }
-                if (sweeper.startWorld.y >= 1.24f) break
-                ctrl.step(dt, BodyPoseSample(Vec3(0f, 0.92f, -endZ), Vec3(0f, 0f, 1f)))
+            while (guardFrames < 400) {
+                val pulse = ctrl.evaluatedLasers.first { it.spec.escapeOnly }
+                if (!pulse.isLethal && !pulse.isWarning) break
+                ctrl.step(dt, BodyPoseSample(pGate3Approach, Vec3(0f, 0f, 1f)))
                 guardFrames++
             }
-            for (i in 1..220) {
-                if (ctrl.uiState.phase == HeistPhase.VICTORY) break
-                val z = -endZ * (1f - i / 220f)
-                // Gently duck slightly lower (0.86m) under the Red-Alert sweeper on the way back
-                ctrl.step(dt, BodyPoseSample(Vec3(0f, 0.86f, z), Vec3(0f, 0f, 1f)))
-            }
+            walk(pGate3Approach, pGate2Bow, 35, Vec3(0f, 0f, 1f))
+            walk(pGate2Bow, pGate1Clear, 35, Vec3(0f, 0f, 1f))
+            walk(pGate1Clear, pGate1Approach, 45, Vec3(0f, 0f, 1f))
+            walk(pGate1Approach, pStart, 30, Vec3(0f, 0f, 1f))
+
             assertEquals("Continuous round-trip must finish in VICTORY ($preset)", HeistPhase.VICTORY, ctrl.uiState.phase)
             assertEquals("Continuous round-trip must achieve 0 alarms ($preset)", 0, ctrl.uiState.alarmCount)
             assertEquals(HeistGrade.S, ctrl.uiState.lastGrade)
@@ -820,11 +904,11 @@ class HeistCoreTest {
         val ctrl = armed(1)
         val nearby = BodyPoseSample(ctrl.corridor.vaultCorePos + Vec3(0f, 0.20f, 0.65f), Vec3.FORWARD)
         ctrl.requestVaultPinchLatch()
-        // After 1 frame (0.05s), crack progress must be ~10%, NOT instantly unlocked!
+        // After 1 frame (0.05s), crack progress must be ~14.3%, NOT instantly unlocked!
         ctrl.step(0.05f, nearby)
         assertEquals(HeistPhase.INFILTRATE, ctrl.uiState.phase)
-        assertEquals(0.10f, ctrl.uiState.vaultCrackProgress, 1e-4f)
-        repeat(9) { ctrl.step(0.05f, nearby) }
+        assertEquals(0.05f / HeistGameController.VAULT_CRACK_DURATION_SEC, ctrl.uiState.vaultCrackProgress, 1e-4f)
+        repeat(6) { ctrl.step(0.05f, nearby) }
         assertEquals(HeistPhase.ESCAPE_RED_ALERT, ctrl.uiState.phase)
         assertTrue(ctrl.uiState.hasStolenGift)
     }
@@ -832,19 +916,19 @@ class HeistCoreTest {
     @Test
     fun redAlertTransitionPreservesPulseLaserPhaseContinuityWithoutInstantAmbush() {
         val ctrl = armed(3)
-        // Mission 3 beams #4 and #5 have on=1.55, off=1.35, warn=0.55, offset=1.6 -> at t=4.50s, localT=2.65s (OFF!)
+        // Mission 3 X-gate beams #5 and #6 have on=1.30, off=2.05, warn=0.65, offset=1.70 -> at t=4.50s, localT=2.20s (OFF!)
         repeat(90) { ctrl.step(0.05f, start) }
-        val pulseBefore = ctrl.evaluatedLasers.first { it.index == 4 }
-        assertFalse("Beam #4 must be safely OFF before unlock", pulseBefore.isLethal)
+        val pulseBefore = ctrl.evaluatedLasers.first { it.index == 5 }
+        assertFalse("Beam #5 must be safely OFF before unlock", pulseBefore.isLethal)
 
         val ctrlExact = armed(3)
-        repeat(80) { ctrlExact.step(0.05f, start) } // t = 4.00s
+        repeat(83) { ctrlExact.step(0.05f, start) } // t = 4.15s
         val reach = start.copy(headPos = ctrlExact.corridor.vaultCorePos + Vec3.UP * 0.25f)
-        repeat(10) { ctrlExact.step(0.05f, reach) } // t = 4.50s -> unlocks!
+        repeat(7) { ctrlExact.step(0.05f, reach) } // t = 4.50s -> unlocks!
         assertEquals(HeistPhase.ESCAPE_RED_ALERT, ctrlExact.uiState.phase)
-        // Next single 90 Hz frame after Red Alert must remain OFF (phase-continuous, no jump to 0.294s ON!)
+        // Next single 90 Hz frame after Red Alert must remain OFF (phase-continuous, no jump into ON!)
         ctrlExact.step(1f / 90f, reach)
-        for (idx in listOf(4, 5)) {
+        for (idx in listOf(5, 6)) {
             val pulseAfter = ctrlExact.evaluatedLasers.first { it.index == idx }
             assertFalse("Red Alert must not jump Pulse #$idx into instant lethal ON!", pulseAfter.isLethal)
             assertFalse("Pulse #$idx should remain invisible while inside continuous OFF window", pulseAfter.isVisible)
