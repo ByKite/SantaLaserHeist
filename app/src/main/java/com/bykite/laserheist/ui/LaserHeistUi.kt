@@ -165,10 +165,9 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
 
     PicoTheme {
         if (config.stageForeground) {
-            // Keep the 2D Lobby invisible ONLY while the 360° Full-Immersion Stage is foregrounded.
-            // Leaving Stage via system Home triggers ON_STOP -> stageForeground=false, so Lobby
-            // always comes back visibly instead of getting stuck on a blank transparent box.
-            Box(modifier = bounds)
+            // Keep the 2D Lobby invisible & collapsed while the 360° Christmas Vault Stage is foregrounded,
+            // so its frosted system backplate never floats behind the player when turning 180° in StageStyle.Mixed.
+            Box(modifier = Modifier.windowConstraints(1.dp, 1.dp))
             return@PicoTheme
         }
         Box(
@@ -361,6 +360,10 @@ fun WindowContainerScope.LaserHeistLobbyWindow() {
                                         resStr.contains("Deny", ignoreCase = true)
                                     ) {
                                         stageTip = "⚠️ 沉浸空间未打开（$resStr），请再试一次"
+                                    } else {
+                                        // Minimize the 2D Passthrough Lobby window so zero frosted glass floats behind
+                                        // the player while sprinting back during Red Alert in StageStyle.Mixed.
+                                        runCatching { nav.minimizeWindowContainer() }
                                     }
                                 } catch (e: RuntimeException) {
                                     Log.e(TAG, "openStage failed", e)
@@ -437,6 +440,7 @@ fun LaserHeistImmersionStage() {
             if (!exiting) {
                 exiting = true
                 scope.launch {
+                    runCatching { nav.restoreWindowContainer() }
                     runCatching { nav.closeStage() }
                         .onFailure { Log.w(TAG, "closeStage failed: ${it.message}") }
                     exiting = false

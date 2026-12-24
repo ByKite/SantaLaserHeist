@@ -985,4 +985,28 @@ class HeistCoreTest {
             }
         }
     }
+
+    @Test
+    fun rejectsOutOfRangeFloorPlaneAndFallsBackToNaturalEyeHeight() {
+        val head = Vec3(0f, 1.65f, -0.26f)
+        val rogueFloor = CorridorFrame.fromHeadPose(
+            headPos = head,
+            headForward = Vec3.FORWARD,
+            floorY = -1.50f,
+            lengthM = 2.85f,
+            widthM = 2.40f,
+        )
+        assertEquals(head.y - CorridorFrame.DEFAULT_EYE_TO_FLOOR_M, rogueFloor.origin.y, 1e-4f)
+        assertEquals(CorridorFrame.DEFAULT_EYE_TO_FLOOR_M, rogueFloor.standingEyeHeightM, 1e-4f)
+
+        val validFloor = CorridorFrame.fromHeadPose(
+            headPos = head,
+            headForward = Vec3.FORWARD,
+            floorY = 0.12f,
+            lengthM = 2.85f,
+            widthM = 2.40f,
+        )
+        assertEquals(0.12f, validFloor.origin.y, 1e-4f)
+        assertEquals(1.53f, validFloor.standingEyeHeightM, 1e-4f)
+    }
 }

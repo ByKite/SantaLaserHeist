@@ -120,7 +120,11 @@ data class CorridorFrame(
             }
             // Right-handed Y-up: right = forward x UP
             val right = Vec3(-fwd.z, 0f, fwd.x).normalized()
-            val resolvedFloorY = floorY?.takeIf { it.isFinite() } ?: (headPos.y - DEFAULT_EYE_TO_FLOOR_M)
+            // Reject blatantly impossible/uncalibrated planes (e.g. > 2.50m below eye or above head)
+            // so a downstairs floor or emulator offset never sinks the Christmas Vault into the floor;
+            // still preserve graceful clamping for moderately tall room offsets up to 2.50m.
+            val plausibleFloorY = floorY?.takeIf { it.isFinite() && (headPos.y - it) in 0.40f..2.50f }
+            val resolvedFloorY = plausibleFloorY ?: (headPos.y - DEFAULT_EYE_TO_FLOOR_M)
             val safeFloorY = resolvedFloorY.coerceIn(headPos.y - 2.1f, headPos.y - 0.85f)
             val validClearance = maxForwardClearanceM?.takeIf { it.isFinite() && it > 0.4f }
             val clampedLength = if (validClearance != null) {
