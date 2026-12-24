@@ -150,6 +150,11 @@ class LaserHeistEngine {
 
     private var totalTimeSec = 0f
     private var hasAnchoredInitial = false
+    private var initialAnchorWaitSec = 0f
+    private var wasPaused = false
+    private var pendingResumeReanchor = false
+    private var resumeReanchorWaitSec = 0f
+    private var lastTickElapsedMs = 0L
     private var latestBodySnap: DualHandTrackingSnapshot? = null
     private var lastScene: com.pico.spatial.core.ecs.Scene? = null
 
@@ -482,34 +487,41 @@ class LaserHeistEngine {
             }
         }
 
+        val nowMs = SystemClock.elapsedRealtime()
+        if (lastTickElapsedMs > 0L && (nowMs - lastTickElapsedMs) >= RESUME_TICK_GAP_MS && !pendingResumeReanchor) {
+            scheduleResumeReanchor("tickGap_${nowMs - lastTickElapsedMs}ms")
+        }
+        lastTickElapsedMs = nowMs
+
         drainPendingActions()
 
-        // 1. Sample 90 Hz head + both bare hands
-        val snap = tracker.sample(dt)
+        // 1. Sample 90 Hz head + both bare hands in worldRoot local coordinate space
+        val snap = tracker.sample(dt, worldRoot)
         latestBodySnap = snap
         if (_usingHandTracking.value != snap.usingHandTracking) {
             _usingHandTracking.value = snap.usingHandTracking
         }
 
-        // 2. Anchor corridor cleanly to user's real standing pose + forward wall clearance on first tracked frame
+        // 2. Anchor corridor once the first real tracked HMD pose arrives (never lock to default origin on null frame!)
         if (!hasAnchoredInitial) {
-            hasAnchoredInitial = true
-            val floorY = roomSense.latestEstimate.floorY
-            val forwardClearance = roomSense.probeForwardWallClearance(
-                context.scene,
-                snap.body.headPos,
-                snap.body.headForward,
-                floorY,
-            )
-            controller.recenterCorridor(
-                headPos = snap.body.headPos,
-                headForward = snap.body.headForward,
-                floorY = floorY,
-                maxForwardClearanceM = forwardClearance,
-            )
-            cachedWallEndpoints.clear()
-            syncCorridorAnchors()
-            snapLobbyDock(snap.body.headPos, snap.body.headForward)
+            initialAnchorWaitSec += dt
+            if (snap.hasValidHmdPose || initialAnchorWaitSec >= INITIAL_POSE_FALLBACK_SEC) {
+                hasAnchoredInitial = true
+                performReanchor(context.scene, snap, reason = if (snap.hasValidHmdPose) "initial_hmd" else "initial_fallback")
+            }
+        } else if (pendingResumeReanchor) {
+            resumeReanchorWaitSec += dt
+            val readyToReanchor =
+                (snap.hasValidHmdPose && (snap.hasFreshPoseSinceResume || resumeReanchorWaitSec >= RESUME_POSE_SETTLE_SEC)) ||
+                    resumeReanchorWaitSec >= RESUME_POSE_TIMEOUT_SEC
+            if (readyToReanchor) {
+                pendingResumeReanchor = false
+                when (controller.uiState.phase) {
+                    HeistPhase.LOBBY -> performReanchor(context.scene, snap, reason = "resume_lobby")
+                    HeistPhase.VICTORY -> snapLobbyDock(snap.body.headPos, snap.body.headForward)
+                    else -> Unit
+                }
+            }
         }
 
         // 3. Step core heist simulation: skip raycast wrapper when no real walls are scanned so sweepers run at locked 90 Hz!
@@ -583,19 +595,9 @@ class LaserHeistEngine {
 
     fun recenterCorridorNow() = enqueueAction {
         val snap = latestBodySnap ?: return@enqueueAction
-        val floorY = roomSense.latestEstimate.floorY
-        val clearance = lastScene?.let {
-            roomSense.probeForwardWallClearance(it, snap.body.headPos, snap.body.headForward, floorY)
-        }
-        controller.recenterCorridor(
-            headPos = snap.body.headPos,
-            headForward = snap.body.headForward,
-            floorY = floorY,
-            maxForwardClearanceM = clearance,
-        )
-        cachedWallEndpoints.clear()
-        syncCorridorAnchors()
-        snapLobbyDock(snap.body.headPos, snap.body.headForward)
+        pendingResumeReanchor = false
+        hasAnchoredInitial = true
+        performReanchor(lastScene, snap, reason = "manual_button")
         audio.playAt(HeistAudioController.SFX_UI_CLICK, snap.body.headPos.toSpatial(), 0.72f)
         publishUiState()
     }
@@ -683,11 +685,55 @@ class LaserHeistEngine {
 
     fun onLifecyclePause() {
         audio.pauseAmbient()
+        wasPaused = true
     }
 
     fun onLifecycleResume() {
         pendingPermissionRefresh = true
         if (!audio.isMuted) audio.playAmbient()
+        if (wasPaused) {
+            wasPaused = false
+            enqueueAction {
+                scheduleResumeReanchor("onLifecycleResume")
+            }
+        }
+    }
+
+    private fun scheduleResumeReanchor(reason: String) {
+        if (!hasAnchoredInitial || pendingResumeReanchor) return
+        tracker.markAwaitingFreshPose()
+        pendingResumeReanchor = true
+        resumeReanchorWaitSec = 0f
+        Log.i(TAG, "LASER_HEIST_REANCHOR_SCHEDULED reason=$reason phase=${controller.uiState.phase}")
+    }
+
+    private fun performReanchor(
+        scene: com.pico.spatial.core.ecs.Scene?,
+        snap: DualHandTrackingSnapshot,
+        reason: String,
+    ) {
+        val floorY = roomSense.latestEstimate.floorY
+        val clearance = scene?.let {
+            roomSense.probeForwardWallClearance(it, snap.body.headPos, snap.body.headForward, floorY)
+        }
+        controller.recenterCorridor(
+            headPos = snap.body.headPos,
+            headForward = snap.body.headForward,
+            floorY = floorY,
+            maxForwardClearanceM = clearance,
+        )
+        cachedWallEndpoints.clear()
+        syncCorridorAnchors()
+        snapLobbyDock(snap.body.headPos, snap.body.headForward)
+        val rootWorld = runCatching { worldRoot.convertPositionTo(Vector3.ZERO, null) }.getOrNull()
+        Log.i(
+            TAG,
+            "LASER_HEIST_ANCHOR reason=$reason valid=${snap.hasValidHmdPose} " +
+                "head=(${"%.2f".format(snap.body.headPos.x)},${"%.2f".format(snap.body.headPos.y)},${"%.2f".format(snap.body.headPos.z)}) " +
+                "fwd=(${"%.2f".format(snap.body.headForward.x)},${"%.2f".format(snap.body.headForward.z)}) " +
+                "floorY=${floorY?.let { "%.2f".format(it) } ?: "null"} clearance=${clearance?.let { "%.2f".format(it) } ?: "null"} " +
+                "rootW=${rootWorld?.let { "(${"%.2f".format(it.x)},${"%.2f".format(it.y)},${"%.2f".format(it.z)})" } ?: "null"}",
+        )
     }
 
     fun stop() {
@@ -1011,10 +1057,10 @@ class LaserHeistEngine {
         val showPill = !showLobby && !state.cleanShotMode
         if (showPill) {
             val pillPos = if (state.phase == HeistPhase.ESCAPE_RED_ALERT) {
-                controller.corridor.startPadPos + Vec3(0f, 1.66f, 0f)
+                controller.corridor.startPadPos + Vec3(0f, 1.60f, 0f)
             } else {
-                // Float cleanly above the hovering Sentry Drone's golden antlers (2.38m)
-                controller.corridor.vaultFloorPos + Vec3(0f, 2.38f, 0f)
+                // Sit cleanly in natural eye sightline just above the Vault outer ring & slightly forward for instant readability
+                controller.corridor.vaultFloorPos + Vec3(0f, 1.84f, 0f) - controller.corridor.forward * 0.34f
             }
             val yaw = yawToward(pillPos, snap.body.headPos)
             hudPillHolder.components[TransformComponent::class.java]?.apply {
@@ -1030,12 +1076,13 @@ class LaserHeistEngine {
     private fun snapLobbyDock(headPos: Vec3, headForward: Vec3) {
         val fwd = Vec3(headForward.x, 0f, headForward.z).normalized()
         val right = Vec3(-fwd.z, 0f, fwd.x).normalized()
+        val floorY = controller.corridor.origin.y
         val isVictory = controller.uiState.phase == HeistPhase.VICTORY
         val pos = if (isVictory) {
             // Victory trophy scoreboard sits dead-center & close (0.86m) with all corridor lasers cleared!
             Vec3(
                 x = headPos.x + fwd.x * 0.86f,
-                y = (headPos.y - 0.08f).coerceIn(0.92f, 1.72f),
+                y = (headPos.y - 0.08f).coerceIn(floorY + 0.85f, floorY + 1.85f),
                 z = headPos.z + fwd.z * 0.86f,
             )
         } else {
@@ -1043,7 +1090,7 @@ class LaserHeistEngine {
             // sitting cleanly in front of all preview beams while leaving Vault + Gift + Rudolph Drone 100% open!
             Vec3(
                 x = headPos.x + fwd.x * 0.94f - right.x * 0.36f,
-                y = (headPos.y - 0.13f).coerceIn(0.90f, 1.70f),
+                y = (headPos.y - 0.13f).coerceIn(floorY + 0.82f, floorY + 1.82f),
                 z = headPos.z + fwd.z * 0.94f - right.z * 0.36f,
             )
         }
@@ -1221,10 +1268,14 @@ class LaserHeistEngine {
         private const val TAG = "LaserHeistEngine"
         private const val LOBBY_DOCK_SCALE = 0.62f
         private const val VICTORY_DOCK_SCALE = 0.74f
-        private const val HUD_PILL_SCALE = 1.72f
+        private const val HUD_PILL_SCALE = 1.50f
         private const val TURRET_GLB_SCALE = 0.88f
         private const val BURST_POOL_SIZE = 36
         private const val SNOW_MOTE_COUNT = 14
+        private const val INITIAL_POSE_FALLBACK_SEC = 1.20f
+        private const val RESUME_POSE_SETTLE_SEC = 0.28f
+        private const val RESUME_POSE_TIMEOUT_SEC = 1.00f
+        private const val RESUME_TICK_GAP_MS = 1_500L
         private val HIDDEN_PARK_POS = Vector3(0f, -60f, 0f)
         private val CLONE_OPTS = Entity.CloneOptions(recursive = true, shouldShareMaterialInstance = true)
 

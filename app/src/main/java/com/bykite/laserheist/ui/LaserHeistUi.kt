@@ -280,7 +280,7 @@ private fun LobbyBriefingContent(
                     color = TextPrimary,
                 )
                 Text(
-                    text = "穿过激光阵偷走圣诞金库礼盒，再在红警下冲回起点！",
+                    text = "真人走动躲激光 → 伸手进对面金环偷礼盒 → 红警折返脚下雪花阵",
                     fontSize = 18.sp,
                     color = TextSecondary,
                 )
@@ -416,7 +416,7 @@ private fun LobbyBriefingContent(
                     uiState.cleanShotMode && uiState.phase == HeistPhase.LOBBY ->
                         "🎬 录屏纯净已开：潜行隐藏顶栏；点按脚下起点阵可随时返回大厅"
                     uiState.phase == HeistPhase.LOBBY ->
-                        "俯身躲激光 · 探手停留 0.5s 破金库 · 红警折返雪花阵"
+                        "⚠️ 激光亮红橙环=靠太近快躲开！钻过去把手伸进对面礼盒停 0.5s"
                     else -> uiState.bannerZh
                 },
                 fontSize = 18.sp,
@@ -666,29 +666,32 @@ private fun InHeistMinimalHudPill(
     ) {
         Text(
             text = when {
-                uiState.waitingForStartPad -> "🚶 请归位起点"
-                uiState.phase == HeistPhase.ARMING -> "激光充能中…"
-                uiState.phase == HeistPhase.ESCAPE_RED_ALERT -> "🚨 红警撤离!"
-                uiState.vaultCrackProgress > 0.05f -> "🔓 ${(uiState.vaultCrackProgress * 100).toInt()}%"
-                else -> "🎯 潜入金库"
+                uiState.waitingForStartPad -> "🚶 先站回脚下雪花阵"
+                uiState.phase == HeistPhase.ARMING -> "🚨 别碰激光！去偷礼盒"
+                uiState.phase == HeistPhase.ESCAPE_RED_ALERT -> "🚨 红警！逃回雪花阵"
+                uiState.vaultCrackProgress > 0.05f -> "🔓 别松手 ${(uiState.vaultCrackProgress * 100).toInt()}%"
+                else -> "躲激光→摸对面礼盒"
             },
-            fontSize = 21.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = if (isEscape) CrimsonGlow else GoldAccent,
+            maxLines = 1,
         )
 
         Text(
             text = HeistGameController.formatSec(uiState.elapsedSec),
-            fontSize = 23.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
+            maxLines = 1,
         )
 
         Text(
             text = statusText,
-            fontSize = 20.sp,
+            fontSize = 19.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (uiState.alarmCount == 0) EmeraldGlow else CrimsonGlow,
+            maxLines = 1,
         )
 
         Button(

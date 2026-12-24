@@ -713,10 +713,17 @@ class HeistCoreTest {
             assertTrue(ctrl.uiState.bannerZh.contains("1.83m"))
         }
 
-        // Turning toward an open 2.00m wall unlocks normal mission start cleanly
+        // Turning toward an open 2.00m wall clears the stale alert banner and unlocks normal mission start cleanly
         val openCtrl = HeistGameController()
-        openCtrl.recenterCorridor(Vec3(0f, 1.56f, 0f), Vec3.FORWARD, floorY = 0f, maxForwardClearanceM = 2.00f)
+        openCtrl.recenterCorridor(Vec3(0f, 1.56f, 0f), Vec3.FORWARD, floorY = 0f, maxForwardClearanceM = 1.20f)
+        assertTrue(openCtrl.corridor.isForwardWallTight)
+        assertTrue(openCtrl.uiState.bannerZh.contains("⚠️"))
+        openCtrl.recenterCorridor(Vec3(2.4f, 0.0f, -1.3f), Vec3(1f, 0f, 0f), floorY = -1.56f, maxForwardClearanceM = 2.00f)
         assertFalse(openCtrl.corridor.isForwardWallTight)
+        assertFalse(openCtrl.uiState.bannerZh.contains("⚠️"))
+        assertEquals(2.4f, openCtrl.corridor.origin.x, 1e-5f)
+        assertEquals(-1.56f, openCtrl.corridor.origin.y, 1e-5f)
+        assertEquals(-1.3f, openCtrl.corridor.origin.z, 1e-5f)
         openCtrl.startMission()
         assertEquals(HeistPhase.ARMING, openCtrl.uiState.phase)
     }

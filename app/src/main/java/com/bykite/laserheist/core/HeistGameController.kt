@@ -105,6 +105,10 @@ class HeistGameController {
             uiState = uiState.copy(
                 bannerZh = "⚠️ 前方实墙不足 1.83m，请转身面向更开阔方向后点「重置朝向」",
             )
+        } else if (!corridor.isForwardWallTight && uiState.phase == HeistPhase.LOBBY && uiState.bannerZh.contains("⚠️")) {
+            uiState = uiState.copy(
+                bannerZh = "第 ${mission.id} 关 · ${mission.titleZh} 就绪，点击「开始潜行」",
+            )
         }
         refreshLayout()
     }

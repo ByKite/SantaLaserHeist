@@ -148,7 +148,7 @@ class HeistCraftMeshFactory {
         val coreMat = makeUnlitOpaque(Color4(1.0f, 0.91f, 0.90f, 1f)).also { ownedMaterials.add(it) }
         val sheathMat = makeUnlitTrans(Color4(1.0f, 0.07f, 0.20f, 0.66f)).also { ownedMaterials.add(it) }
         val haloMat = makeUnlitTrans(Color4(1.0f, 0.04f, 0.14f, 0.18f)).also { ownedMaterials.add(it) }
-        val proxMat = makeUnlitTrans(Color4(1.0f, 0.86f, 0.26f, 0.88f)).also { ownedMaterials.add(it) }
+        val proxMat = makeUnlitTrans(Color4(1.0f, 0.34f, 0.06f, 0.90f)).also { ownedMaterials.add(it) }
 
         val root = Entity().apply { setName("LaserRig_$index") }
         val beamPivot = Entity().apply {
@@ -293,10 +293,11 @@ class HeistCraftMeshFactory {
             }
         }
 
+        // High-alert fiery orange-red -> blazing alarm crimson so proximity warning is unmistakably "DANGER, STAY BACK!"
         if (proximityRatio > 0.60f) {
-            rig.proxMat.setBaseColor(Color4(1.0f, 0.14f, 0.16f, 0.95f))
+            rig.proxMat.setBaseColor(Color4(1.0f, 0.06f, 0.10f, 0.98f))
         } else {
-            rig.proxMat.setBaseColor(Color4(1.0f, 0.86f, 0.26f, 0.88f))
+            rig.proxMat.setBaseColor(Color4(1.0f, 0.34f, 0.06f, 0.90f))
         }
     }
 

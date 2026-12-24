@@ -199,9 +199,12 @@ class RoomWallSenseBridge(
         val probeMaxDist = 3.15f
 
         fun probeVerticalWall(rayDir: Vec3, fallback: Vec3): Vec3 = runCatching {
+            val worldMid = root.convertPositionTo(mid.toSpatial(), null)
+            val worldTip = root.convertPositionTo((mid + rayDir).toSpatial(), null)
+            val worldDir = (worldTip.toCore() - worldMid.toCore()).normalized()
             val hits = scene.rayCast(
-                mid.toSpatial(),
-                rayDir.toSpatial(),
+                worldMid,
+                worldDir.toSpatial(),
                 probeMaxDist,
                 CollisionCastHitMode.ALL,
                 CollisionGroup(GROUP_ROOM_MESH),
@@ -210,10 +213,19 @@ class RoomWallSenseBridge(
 
             var bestDist = Float.POSITIVE_INFINITY
             for (hit in hits) {
-                val n = hit.normal
+                val localHit = root.convertPositionFrom(hit.position, null).toCore()
+                val localNormalEnd = root.convertPositionFrom(
+                    com.pico.spatial.core.math.Vector3(
+                        hit.position.x + hit.normal.x,
+                        hit.position.y + hit.normal.y,
+                        hit.position.z + hit.normal.z,
+                    ),
+                    null,
+                ).toCore()
+                val n = (localNormalEnd - localHit).normalized()
                 // Skip floors, ceilings, beds, and tabletops — only anchor turrets onto vertical walls/pillars.
                 if (n.y.isFinite() && abs(n.y) > 0.65f) continue
-                val dist = mid.distanceTo(hit.position.toCore())
+                val dist = mid.distanceTo(localHit)
                 if (dist in 0.72f..2.95f && dist < bestDist) {
                     bestDist = dist
                 }
@@ -242,9 +254,12 @@ class RoomWallSenseBridge(
         val probeY = (floorY?.takeIf { it.isFinite() } ?: (headPos.y - 1.56f)) + 1.15f
         val origin = Vec3(headPos.x, probeY, headPos.z)
         return runCatching {
+            val worldOrigin = root.convertPositionTo(origin.toSpatial(), null)
+            val worldTip = root.convertPositionTo((origin + horizFwd).toSpatial(), null)
+            val worldDir = (worldTip.toCore() - worldOrigin.toCore()).normalized()
             val hits = scene.rayCast(
-                origin.toSpatial(),
-                horizFwd.toSpatial(),
+                worldOrigin,
+                worldDir.toSpatial(),
                 maxDist,
                 CollisionCastHitMode.ALL,
                 CollisionGroup(GROUP_ROOM_MESH),
@@ -253,9 +268,18 @@ class RoomWallSenseBridge(
 
             var bestDist = Float.POSITIVE_INFINITY
             for (hit in hits) {
-                val n = hit.normal
+                val localHit = root.convertPositionFrom(hit.position, null).toCore()
+                val localNormalEnd = root.convertPositionFrom(
+                    com.pico.spatial.core.math.Vector3(
+                        hit.position.x + hit.normal.x,
+                        hit.position.y + hit.normal.y,
+                        hit.position.z + hit.normal.z,
+                    ),
+                    null,
+                ).toCore()
+                val n = (localNormalEnd - localHit).normalized()
                 if (n.y.isFinite() && abs(n.y) > 0.65f) continue
-                val dist = origin.distanceTo(hit.position.toCore())
+                val dist = origin.distanceTo(localHit)
                 if (dist in 0.45f..maxDist && dist < bestDist) {
                     bestDist = dist
                 }
